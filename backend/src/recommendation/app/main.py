@@ -1,7 +1,7 @@
 from fastapi import FastAPI, HTTPException
 
-from app.engines.pipeline import run_recommendation_pipeline
-from app.schemas.recommendation import (
+from .engines.pipeline import run_recommendation_pipeline
+from .schemas.recommendation import (
     RecommendationRequest,
     RecommendationResponse,
 )
