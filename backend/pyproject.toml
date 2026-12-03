@@ -1,3 +1,14 @@
+[project]
+name = "elevate-puan-engine"
+version = "1.0.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "pydantic>=2.0",
+    "pytest",
+    "httpx"
+]
 
 [tool.vercel]
 entrypoint = "src.recommendation.app.main:app"
