@@ -1,6 +1,6 @@
 from typing import Any
 
-from app.engines.normalizer import normalize_time_needed
+from .normalizer import normalize_time_needed
 
 MAX_EXPERIMENT_DAYS = 7
 
