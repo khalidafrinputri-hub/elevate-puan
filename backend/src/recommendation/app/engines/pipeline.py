@@ -4,16 +4,15 @@
 import math
 from typing import Any
 
-from app.engines.normalizer import (
+from .normalizer import (
     normalize_playbook,
     normalize_constraints,
 )
-from app.engines.eligibility import filter_eligible_playbooks
-from app.engines.feasibility import evaluate_feasibility
-from app.engines.scoring import score_candidate
-from app.engines.ranking import rank_candidates
-from app.schemas.recommendation import RecommendationResponse
-
+from .eligibility import filter_eligible_playbooks
+from .feasibility import evaluate_feasibility
+from .scoring import score_candidate
+from .ranking import rank_candidates
+from ..schemas.recommendation import RecommendationResponse
 
 def _to_dict(value: Any) -> dict:
     """Menerima payload berupa dict maupun Pydantic model."""
