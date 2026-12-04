@@ -1,7 +1,7 @@
 import math
 from typing import Any
 
-from app.engines.normalizer import team_category_from_size
+from .normalizer import team_category_from_size
 
 SKILL_RANK = {"low": 1, "low_medium": 2, "medium": 3, "high": 4}
 
