@@ -40,6 +40,28 @@ def _get_diagnosis_labels(request: dict) -> list[str]:
     return []
 
 
+# Status eksperimen yang dianggap "sudah dijalankan".
+# Eksperimen yang dihentikan atau kedaluwarsa tidak dihitung,
+# sehingga strateginya masih boleh dicoba lagi.
+RAN_STATUSES = {"active", "running", "completed"}
+
+
+def _get_ran_playbook_ids(request: dict) -> set[str]:
+    """Mengambil ID playbook yang sedang atau sudah dijalankan user."""
+    ids = set()
+
+    for item in request.get("experiment_history") or []:
+        playbook_id = item.get("playbook_id")
+        status = item.get("status")
+
+        if not playbook_id or status not in RAN_STATUSES:
+            continue
+
+        ids.add(str(playbook_id))
+
+    return ids
+
+
 def _get_recommended_budget(financial):
     """
     Mengambil recommended_budget dengan validasi.
@@ -147,18 +169,45 @@ def run_recommendation_pipeline(
     ]
 
     # =========================================
+    # 2B. KECUALIKAN PLAYBOOK YANG SUDAH DIJALANKAN
+    # =========================================
+
+    ran_ids = _get_ran_playbook_ids(payload)
+    already_run = []
+
+    if ran_ids:
+        remaining = []
+
+        for playbook in playbooks:
+            if str(playbook.get("id")) in ran_ids:
+                already_run.append({
+                    "playbook_id": playbook.get("id"),
+                    "title": playbook.get("title"),
+                    "eligible": False,
+                    "reasons": [
+                        "Playbook ini sudah pernah dijalankan oleh user."
+                    ],
+                })
+            else:
+                remaining.append(playbook)
+
+        playbooks_for_eligibility = remaining
+    else:
+        playbooks_for_eligibility = playbooks
+
+    # =========================================
     # 3. ELIGIBILITY
     # =========================================
 
     eligibility_result = filter_eligible_playbooks(
-        playbooks=playbooks,
+        playbooks=playbooks_for_eligibility,
         diagnosis_labels=diagnosis_labels,
         recommended_budget=recommended_budget,
         growth_level=financial.get("growth_level"),
     )
 
     eligible_playbooks = eligibility_result["eligible"]
-    rejected_candidates = list(eligibility_result["rejected"])
+    rejected_candidates = list(eligibility_result["rejected"]) + already_run
     eligibility_review = eligibility_result["needs_review"]
 
     # =========================================

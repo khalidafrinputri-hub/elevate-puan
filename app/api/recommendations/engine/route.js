@@ -1,7 +1,12 @@
 import { getAuthenticatedContext } from "@/lib/server/auth";
 import { ApiError, errorResponse, jsonResponse } from "@/lib/server/http";
 import { loadPlaybookCatalog } from "@/lib/recommendation/playbook-catalog";
-import { buildEnginePayload, shapeEngineResponse } from "@/lib/recommendation/engine-io";
+import {
+  buildEnginePayload,
+  shapeEngineResponse,
+  toExperimentHistory,
+  RAN_EXPERIMENT_STATUSES,
+} from "@/lib/recommendation/engine-io";
 import { callRecommendationEngine } from "@/lib/recommendation/engine-client";
 import { generateRecommendationNarratives } from "@/lib/recommendation/narrative";
 import { saveRecommendationProposals } from "@/lib/recommendation/proposal-store";
@@ -76,12 +81,39 @@ export async function GET(request) {
       throw new ApiError("Gagal mengambil katalog strategi.", 500);
     }
 
+    // Riwayat eksperimen agar strategi yang sudah dijalankan tidak muncul lagi.
+    // Bila gagal dibaca, rekomendasi tetap jalan dengan riwayat kosong (perilaku lama).
+    let experimentHistory = [];
+    try {
+      const { data: experimentRows, error: experimentError } = await supabase
+        .from("experiments")
+        .select("id, proposal_id, status")
+        .eq("business_id", businessId)
+        .in("status", RAN_EXPERIMENT_STATUSES);
+      if (experimentError) throw experimentError;
+
+      const proposalIds = [
+        ...new Set((experimentRows ?? []).map((row) => row.proposal_id).filter(Boolean)),
+      ];
+      if (proposalIds.length > 0) {
+        const { data: linkRows, error: linkError } = await supabase
+          .from("solution_proposal_playbooks")
+          .select("proposal_id, playbook_id")
+          .in("proposal_id", proposalIds);
+        if (linkError) throw linkError;
+        experimentHistory = toExperimentHistory(experimentRows, linkRows);
+      }
+    } catch (error) {
+      console.error("Rekomendasi: gagal membaca riwayat eksperimen:", error?.message);
+    }
+
     const built = buildEnginePayload({
       businessId,
       assessment: assessmentResult.data,
       constraints: constraintsResult.data,
       financial: financialResult.data,
       playbooks,
+      experimentHistory,
     });
 
     if (!built.ok) {
@@ -103,6 +135,14 @@ export async function GET(request) {
       new URL(request.url).searchParams.get("debug") === "1";
 
     const shaped = shapeEngineResponse(result, { includeDebug });
+
+    // Hanya di komputer lokal (debug=1): tampilkan riwayat yang dikirim ke mesin.
+    if (includeDebug) {
+      shaped.debug = {
+        ...(shaped.debug ?? {}),
+        experiment_history_sent: built.payload.experiment_history,
+      };
+    }
 
     // Narasi dibuat Gemini dari hasil mesin. Bila gagal, tampilan memakai teks cadangan.
     const narrative = await generateRecommendationNarratives({

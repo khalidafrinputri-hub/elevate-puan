@@ -89,6 +89,9 @@ class FinancialReadiness(BaseSchema):
 
 class ExperimentHistoryItem(BaseSchema):
     experiment_id: str
+    # ID playbook asal eksperimen. Dipakai agar playbook yang sudah
+    # dijalankan tidak direkomendasikan lagi.
+    playbook_id: str | None = None
     status: str | None = None
     outcome: str | None = None
     learnings: str | None = None
