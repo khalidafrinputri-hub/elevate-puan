@@ -32,6 +32,20 @@ def normalize_skill(value: Any) -> str:
     normalized = text.replace("–", "-").replace("—", "-")
     normalized = re.sub(r"\s*-\s*", "-", normalized)
 
+    # Katalog juga menulis rentang dengan pemisah koma, titik koma, atau garis miring,
+    # misalnya "low,medium". Dua level berdekatan diperlakukan sama seperti "low-medium".
+    if re.search(r"[,;/]", normalized):
+        parts = {
+            normalize_skill(part)
+            for part in re.split(r"\s*[,;/]\s*", normalized)
+            if part.strip()
+        }
+        if parts == {"low", "medium"} or parts == {"low_medium"}:
+            return "low_medium"
+        if len(parts) == 1 and "unknown" not in parts:
+            return parts.pop()
+        return "unknown"
+
     if normalized in ("low", "rendah"):
         return "low"
     if normalized in (
@@ -73,6 +87,9 @@ def normalize_team_size(value: Any) -> list[str]:
         "team besar": "large", "tim besar": "large", "large": "large",
         "small team": "small",
         "large team": "large",
+        # Penulisan di tabel playbooks: solo, small_team, large_team.
+        "small_team": "small",
+        "large_team": "large",
     }
     result = []
     for item in raw_values:
