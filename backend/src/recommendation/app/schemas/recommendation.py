@@ -186,6 +186,11 @@ class RecommendationRequest(BaseSchema):
     constraints: Constraints
     financial_readiness: FinancialReadiness
 
+    # Semantic similarity dari model embedding eksternal.
+    # None berarti semantic scoring belum tersedia.
+    story_text: str | None = None
+    semantic_scores: dict[str, float] | None = None
+
     # Wajib untuk initial, tidak digunakan sebagai diagnosis
     # ulang pada mode next_growth.
     diagnosis: Diagnosis | None = None
@@ -225,6 +230,29 @@ class RecommendationRequest(BaseSchema):
                 )
 
         return self
+
+    @field_validator("semantic_scores", mode="before")
+    @classmethod
+    def validate_semantic_scores(cls, value):
+        if value is None:
+            return None
+
+        if not isinstance(value, dict):
+            raise ValueError("semantic_scores harus berupa dictionary.")
+
+        for playbook_id, score in value.items():
+            if not isinstance(playbook_id, str) or not playbook_id.strip():
+                raise ValueError("ID Playbook tidak valid.")
+
+            if isinstance(score, bool) or not isinstance(score, (int, float)):
+                raise ValueError("Semantic score harus berupa angka.")
+
+            if not math.isfinite(score) or not 0 <= score <= 1:
+                raise ValueError(
+                    "Semantic score harus berada pada rentang 0 sampai 1."
+                )
+
+        return value
 
 
 # =========================================================

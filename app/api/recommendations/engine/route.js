@@ -37,7 +37,7 @@ export async function GET(request) {
     const [assessmentResult, constraintsResult, financialResult] = await Promise.all([
       supabase
         .from("assessment")
-        .select("id, status, ai_diagnosis, created_at")
+        .select("id, status, ai_diagnosis, story_text, created_at")
         .eq("business_id", businessId)
         .eq("status", "submitted")
         .order("created_at", { ascending: false })
@@ -81,6 +81,22 @@ export async function GET(request) {
       throw new ApiError("Gagal mengambil katalog strategi.", 500);
     }
 
+
+    // Semantic score dummy hanya untuk pengujian lokal.
+    // Tidak aktif di production.
+    const debugSemanticScores =
+      process.env.NODE_ENV !== "production" &&
+      new URL(request.url).searchParams.get("debug_semantic") === "1";
+
+    const semanticScores = debugSemanticScores
+      ? {
+        "PB-054": 0.92,
+        "PB-058": 0.76,
+        "PB-059": 0.61,
+      }
+      : null;
+
+
     // Riwayat eksperimen agar strategi yang sudah dijalankan tidak muncul lagi.
     // Bila gagal dibaca, rekomendasi tetap jalan dengan riwayat kosong (perilaku lama).
     let experimentHistory = [];
@@ -114,6 +130,7 @@ export async function GET(request) {
       financial: financialResult.data,
       playbooks,
       experimentHistory,
+      semanticScores,
     });
 
     if (!built.ok) {
@@ -130,9 +147,11 @@ export async function GET(request) {
 
     const result = await callRecommendationEngine(built.payload);
 
-    const includeDebug =
+    const debugMode =
       process.env.NODE_ENV !== "production" &&
       new URL(request.url).searchParams.get("debug") === "1";
+
+    const includeDebug = debugMode || debugSemanticScores;
 
     const shaped = shapeEngineResponse(result, { includeDebug });
 
@@ -141,6 +160,7 @@ export async function GET(request) {
       shaped.debug = {
         ...(shaped.debug ?? {}),
         experiment_history_sent: built.payload.experiment_history,
+        semantic_scores_sent: built.payload.semantic_scores,
       };
     }
 
@@ -158,15 +178,20 @@ export async function GET(request) {
 
     // Simpan hasilnya di server agar halaman Rancangan bisa membacanya lewat proposal_id.
     let proposalIds = {};
-    try {
-      proposalIds = await saveRecommendationProposals({
-        supabase,
-        businessId,
-        recommendations: shaped.recommendations,
-      });
-    } catch (error) {
-      console.error("Rekomendasi: gagal menyimpan proposal:", error?.message);
+
+    // Jangan simpan hasil pengujian semantic score dummy ke database.
+    if (!debugSemanticScores) {
+      try {
+        proposalIds = await saveRecommendationProposals({
+          supabase,
+          businessId,
+          recommendations: shaped.recommendations,
+        });
+      } catch (error) {
+        console.error("Rekomendasi: gagal menyimpan proposal:", error?.message);
+      }
     }
+
     shaped.recommendations = shaped.recommendations.map((item) => ({
       ...item,
       proposal_id: proposalIds[item.playbook_id] ?? null,

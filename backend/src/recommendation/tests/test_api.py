@@ -108,8 +108,9 @@ def test_recommendations_endpoint_returns_primary_and_alternatives(monkeypatch):
     }
     called = {}
 
-    def fake_pipeline(request, max_results):
+    def fake_pipeline(request, semantic_scores=None, max_results=3):
         called["mode"] = request.mode
+        called["semantic_scores"] = semantic_scores
         called["max_results"] = max_results
         return expected
 
@@ -120,10 +121,18 @@ def test_recommendations_endpoint_returns_primary_and_alternatives(monkeypatch):
     )
     payload = valid_payload()
     payload["playbooks"] = [playbook]
+    payload["semantic_scores"] = {
+        "pb-test-001": 0.92,
+    }
 
     response = client.post("/recommendations", json=payload)
 
     assert response.status_code == 200
     assert response.json()["status"] == "success"
     assert response.json()["recommendations"][0]["role"] == "primary"
-    assert called == {"mode": "initial", "max_results": 3}
+    assert called["mode"] == "initial"
+    assert called["semantic_scores"] == {
+        "pb-test-001": 0.92,
+    }
+    assert called["max_results"] == 3
+
