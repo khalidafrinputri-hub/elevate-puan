@@ -97,3 +97,15 @@ def test_time_needed_plain_range_still_parsed():
 
     assert result["status"] == "parsed"
     assert result["max_hours_per_week"] == 10
+
+def test_normalize_skill_comma_separated_range():
+    assert normalize_skill("low,medium") == "low_medium"
+    assert normalize_skill("low, medium") == "low_medium"
+    assert normalize_skill("rendah;sedang") == "low_medium"
+    assert normalize_skill("medium,medium") == "medium"
+    assert normalize_skill("low,banana") == "unknown"
+
+
+def test_normalize_team_size_database_values():
+    assert normalize_team_size("solo,small_team,large_team") == ["solo", "small", "large"]
+    assert normalize_team_size("small_team,large_team") == ["small", "large"]

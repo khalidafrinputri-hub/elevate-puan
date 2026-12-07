@@ -605,11 +605,21 @@ export default function OpportunityLibraryClient() {
           Belum ada strategi yang cocok
         </h2>
         <p className="mt-3 text-sm leading-7 text-ink-muted">
-          Dengan waktu, tim, keahlian digital, dan anggaran yang
-          kamu isi saat ini, belum ada strategi di katalog kami
-          yang memenuhi semua syarat. Kamu bisa memperbarui
-          Realistic Condition atau Financial Readiness, lalu
-          melihat halaman ini lagi.
+          {state.data?.empty_state?.message ||
+            "Dengan waktu, tim, keahlian digital, dan anggaran yang kamu isi saat ini, belum ada strategi di katalog kami yang memenuhi semua syarat."}
+        </p>
+
+        {(state.data?.empty_state?.hints ?? []).length > 0 && (
+          <ul className="mt-3 list-disc space-y-1 pl-5 text-sm leading-6 text-ink-muted">
+            {state.data.empty_state.hints.map((hint) => (
+              <li key={hint}>{hint}</li>
+            ))}
+          </ul>
+        )}
+
+        <p className="mt-3 text-sm leading-7 text-ink-muted">
+          Kamu bisa memperbarui Realistic Condition atau Financial
+          Readiness, lalu melihat halaman ini lagi.
         </p>
       </section>
     );

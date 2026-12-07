@@ -1,8 +1,10 @@
 import { getAuthenticatedContext } from "@/lib/server/auth";
 import { ApiError, errorResponse, jsonResponse } from "@/lib/server/http";
 import { loadPlaybookCatalog } from "@/lib/recommendation/playbook-catalog";
+import { getOptionLabel } from "@/lib/assessment-labels";
 import {
   buildEnginePayload,
+  buildUserContext,
   shapeEngineResponse,
   toExperimentHistory,
   RAN_EXPERIMENT_STATUSES,
@@ -20,7 +22,7 @@ export async function GET(request) {
 
     const { data: businesses, error: businessError } = await supabase
       .from("businesses")
-      .select("id")
+      .select("id, business_description, business_age")
       .eq("user_id", user.id)
       .limit(2);
 
@@ -37,7 +39,9 @@ export async function GET(request) {
     const [assessmentResult, constraintsResult, financialResult] = await Promise.all([
       supabase
         .from("assessment")
-        .select("id, status, ai_diagnosis, created_at")
+        .select(
+          "id, status, ai_diagnosis, created_at, story_text, viewer_behavior, biggest_challenge, main_goal, operational_obstacles"
+        )
         .eq("business_id", businessId)
         .eq("status", "submitted")
         .order("created_at", { ascending: false })
@@ -107,6 +111,23 @@ export async function GET(request) {
       console.error("Rekomendasi: gagal membaca riwayat eksperimen:", error?.message);
     }
 
+    // Teks situasi user untuk relevansi teks di mesin: cerita, deskripsi usaha, dan jawaban Assessment.
+    const assessmentData = assessmentResult.data ?? {};
+    const skipValues = new Set(["no_data", "none", "never_tried"]);
+    const answerLabel = (questionId) => {
+      const value = assessmentData[questionId];
+      if (!value || skipValues.has(String(value))) return "";
+      return getOptionLabel(questionId, value);
+    };
+    const userContext = buildUserContext([
+      assessmentData.story_text,
+      businesses[0].business_description,
+      answerLabel("biggest_challenge"),
+      answerLabel("main_goal"),
+      answerLabel("viewer_behavior"),
+      answerLabel("operational_obstacles"),
+    ]);
+
     const built = buildEnginePayload({
       businessId,
       assessment: assessmentResult.data,
@@ -114,6 +135,8 @@ export async function GET(request) {
       financial: financialResult.data,
       playbooks,
       experimentHistory,
+      userContext,
+      businessAge: businesses[0].business_age,
     });
 
     if (!built.ok) {
@@ -141,6 +164,7 @@ export async function GET(request) {
       shaped.debug = {
         ...(shaped.debug ?? {}),
         experiment_history_sent: built.payload.experiment_history,
+        user_context_sent: built.payload.business_context.user_context,
       };
     }
 

@@ -8,11 +8,14 @@ from .normalizer import (
     normalize_playbook,
     normalize_constraints,
 )
+
 from .eligibility import filter_eligible_playbooks
 from .feasibility import evaluate_feasibility
 from .scoring import score_candidate
 from .ranking import rank_candidates
+from .relevance import compute_relevance_with_reason
 from ..schemas.recommendation import RecommendationResponse
+
 
 def _to_dict(value: Any) -> dict:
     """Menerima payload berupa dict maupun Pydantic model."""
@@ -60,6 +63,18 @@ def _get_ran_playbook_ids(request: dict) -> set[str]:
         ids.add(str(playbook_id))
 
     return ids
+
+
+def _failed_checks(checks: dict, status: str) -> list[str]:
+    """Nama pemeriksaan feasibility (skill, team, time) yang berstatus tertentu."""
+    return [name for name, check in checks.items() if check.get("status") == status]
+
+
+def _required_hours(playbook: dict):
+    """Jam per minggu yang dibutuhkan Playbook (batas atas bila berupa rentang)."""
+    analysis = playbook.get("time_analysis") or {}
+    hours = analysis.get("max_hours_per_week")
+    return hours if hours is not None else analysis.get("hours_per_week")
 
 
 def _get_recommended_budget(financial):
@@ -211,6 +226,28 @@ def run_recommendation_pipeline(
     eligibility_review = eligibility_result["needs_review"]
 
     # =========================================
+    # 3B. RELEVANSI TEKS
+    # =========================================
+    # Bila pemanggil tidak memberi semantic_scores sendiri, nilai komponen
+    # "relevansi semantik" dihitung dari kecocokan kata antara situasi user
+    # (business_context.user_context) dan isi playbook. Bila teks user terlalu
+    # sedikit atau tidak ada yang cocok, skor tidak dibedakan (seperti sebelumnya).
+
+    relevance_used = False
+    relevance_reason = "external_scores" if semantic_scores else "no_text"
+
+    if not semantic_scores:
+        text_scores, relevance_reason = compute_relevance_with_reason(
+            business_context.get("user_context"),
+            eligible_playbooks,
+            corpus=playbooks,
+        )
+
+        if text_scores:
+            semantic_scores = text_scores
+            relevance_used = True
+
+    # =========================================
     # 4. FEASIBILITY & SCORING
     # =========================================
 
@@ -234,6 +271,7 @@ def run_recommendation_pipeline(
                 "playbook_id": playbook.get("id"),
                 "title": playbook.get("title"),
                 "status": "needs_review",
+                "needs_review_checks": _failed_checks(feasibility["checks"], "needs_review"),
                 "checks": feasibility["checks"],
             })
             continue
@@ -244,6 +282,9 @@ def run_recommendation_pipeline(
                 "title": playbook.get("title"),
                 "eligible": True,
                 "feasible": False,
+                "failed_checks": _failed_checks(feasibility["checks"], "not_feasible"),
+                "required_hours_per_week": _required_hours(playbook),
+                "available_hours_per_week": constraints.get("hours_per_week"),
                 "reasons": [
                     check["reason"]
                     for check in feasibility["checks"].values()
@@ -297,6 +338,8 @@ def run_recommendation_pipeline(
         "returned_count": ranking_result["returned_count"],
         "diagnostics": {
             "total_playbooks": len(playbooks),
+            "relevance_used": relevance_used,
+            "relevance_reason": relevance_reason,
             "rejected_candidates": rejected_candidates,
             "feasibility_review": feasibility_review,
             "eligibility_review": eligibility_review,

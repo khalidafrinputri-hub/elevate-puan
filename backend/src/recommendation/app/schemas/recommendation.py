@@ -21,6 +21,9 @@ class BusinessContext(BaseSchema):
     # Tahap usaha terpisah dari usia usaha. Jangan diturunkan
     # otomatis dari business_age atau financial growth_level.
     business_stage: str | None = None
+    # Teks situasi user (cerita, deskripsi usaha, jawaban Assessment) untuk
+    # menghitung relevansi teks terhadap isi playbook. Boleh kosong.
+    user_context: str | None = None
 
 
 # =========================================================
