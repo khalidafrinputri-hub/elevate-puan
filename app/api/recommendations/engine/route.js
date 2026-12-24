@@ -13,6 +13,8 @@ import { callRecommendationEngine } from "@/lib/recommendation/engine-client";
 import { generateRecommendationNarratives } from "@/lib/recommendation/narrative";
 import { saveRecommendationProposals } from "@/lib/recommendation/proposal-store";
 
+export const maxDuration = 300;
+
 export const dynamic = "force-dynamic";
 
 // Rekomendasi dari mesin Python, dijelaskan AI, lalu disimpan ke solution_proposals di server.

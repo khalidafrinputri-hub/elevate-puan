@@ -145,21 +145,37 @@ payload = {
     "playbooks": playbooks,
 }
 
+
 # ==========================================
 # 4. MENJALANKAN API ASLI
 # ==========================================
 
 client = TestClient(app)
 
+# Gunakan teks pengguna yang identik.
+user_text = payload["story_text"].strip()
 
-def run_scenario(name, enabled):
-    os.environ["ENABLE_SEMANTIC_EMBEDDING"] = "true" if enabled else "false"
+payload["business_context"]["user_context"] = user_text
+
+# Skor nol eksplisit mencegah fallback Text Relevance.
+zero_scores = {
+    str(playbook["id"]): 0.0
+    for playbook in playbooks
+}
+
+def run_scenario(name, enabled, external_scores=None):
+    os.environ["ENABLE_SEMANTIC_EMBEDDING"] = (
+        "true" if enabled else "false"
+    )
+
+    scenario_payload = deepcopy(payload)
+    scenario_payload["semantic_scores"] = external_scores
 
     started = time.perf_counter()
 
     response = client.post(
         "/recommendations",
-        json=deepcopy(payload),
+        json=scenario_payload,
     )
 
     elapsed = time.perf_counter() - started
@@ -176,11 +192,22 @@ def run_scenario(name, enabled):
         response.raise_for_status()
 
     result = response.json()
+    diagnostics = result.get("diagnostics", {})
 
     print("Status      :", result["status"])
     print("Eligible    :", result["eligible_candidate_count"])
     print("Feasible    :", result["feasible_candidate_count"])
     print("Returned    :", result["returned_count"])
+
+    print(
+        "Relevance used   :",
+        diagnostics.get("relevance_used"),
+    )
+
+    print(
+        "Relevance reason :",
+        diagnostics.get("relevance_reason"),
+    )
 
     for index, item in enumerate(
         result["recommendations"],
@@ -201,69 +228,165 @@ def run_scenario(name, enabled):
             ),
         )
 
-    if not result["recommendations"]:
-        print(
-            json.dumps(
-                result.get("diagnostics", {}),
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
-
-    return result
-
+    return result, elapsed
 
 # ==========================================
-# 5. PERBANDINGAN A/B
+# 5. PERBANDINGAN TIGA METODE
 # ==========================================
 
-previous_flag = os.environ.get("ENABLE_SEMANTIC_EMBEDDING")
+previous_flag = os.environ.get(
+    "ENABLE_SEMANTIC_EMBEDDING"
+)
 
 try:
-    baseline = run_scenario(
-        "SKENARIO A - SEMANTIC OFF",
-        False,
+    baseline, time_a = run_scenario(
+        "SKENARIO A - BASELINE",
+        enabled=False,
+        external_scores=zero_scores,
     )
 
-    semantic = run_scenario(
-        "SKENARIO B - SEMANTIC ON",
-        True,
+    text_relevance, time_b = run_scenario(
+        "SKENARIO B - TEXT RELEVANCE TIM",
+        enabled=False,
+        external_scores=None,
     )
 
-    semantic_warm = run_scenario(
-        "SKENARIO C - SEMANTIC ON (WARM REQUEST)",
-        True,
+    semantic, time_c = run_scenario(
+        "SKENARIO C - SEMANTIC EMBEDDING MINILM",
+        enabled=True,
+        external_scores=None,
     )
+
+    semantic_warm, time_warm = run_scenario(
+        "SKENARIO C - WARM REQUEST",
+        enabled=True,
+        external_scores=None,
+    )
+
+    results = {
+        "A - Baseline": baseline,
+        "B - Text Relevance": text_relevance,
+        "C - MiniLM": semantic,
+    }
+
+    # ======================================
+    # 6. VALIDASI KONSISTENSI
+    # ======================================
 
     print("\n" + "=" * 65)
-    print("HASIL PERBANDINGAN")
+    print("VALIDASI KONSISTENSI PIPELINE")
     print("=" * 65)
 
     for key in [
         "eligible_candidate_count",
         "feasible_candidate_count",
     ]:
-        same = baseline[key] == semantic[key]
+        values = [
+            result[key]
+            for result in results.values()
+        ]
 
         print(
             key,
             ":",
-            baseline[key],
-            "vs",
-            semantic[key],
+            values,
             "|",
-            "SAMA" if same else "BERBEDA",
+            "SAMA" if len(set(values)) == 1 else "BERBEDA",
         )
 
-    print("\nRanking baseline:")
+        assert len(set(values)) == 1, (
+            f"Jumlah kandidat berbeda: {key}"
+        )
+
+    assert baseline["diagnostics"]["relevance_reason"] == (
+        "external_scores"
+    )
+
+    assert semantic["diagnostics"]["relevance_reason"] == (
+        "external_scores"
+    ), "MiniLM tidak menghasilkan skor eksternal."
 
     for item in baseline["recommendations"]:
-        print(item["playbook_id"], item["score"])
+        assert item["score_breakdown"]["semantic_relevance"] == 0
 
-    print("\nRanking semantic:")
+    assert semantic["recommendations"] == (
+        semantic_warm["recommendations"]
+    ), "Hasil cold dan warm request berbeda."
 
-    for item in semantic["recommendations"]:
-        print(item["playbook_id"], item["score"])
+    print("Validasi baseline : LULUS")
+    print("Validasi MiniLM   : LULUS")
+    print("Cold vs warm     : LULUS")
+
+    # ======================================
+    # 7. RINGKASAN PERBANDINGAN
+    # ======================================
+
+    print("\n" + "=" * 65)
+    print("PERBANDINGAN RANKING")
+    print("=" * 65)
+
+    for name, result in results.items():
+        print("\n" + name)
+
+        for index, item in enumerate(
+            result["recommendations"],
+            start=1,
+        ):
+            relevance = item["score_breakdown"].get(
+                "semantic_relevance", 0
+            )
+
+            print(
+                f"{index}. {item['playbook_id']} | "
+                f"Total: {item['score']} | "
+                f"Relevansi: {relevance}/20 | "
+                f"{item['playbook']['title']}"
+            )
+
+    print("\n" + "=" * 65)
+    print("PERBANDINGAN LATENCY")
+    print("=" * 65)
+
+    print("Baseline       :", round(time_a, 3), "detik")
+    print("Text Relevance :", round(time_b, 3), "detik")
+    print("MiniLM cold    :", round(time_c, 3), "detik")
+    print("MiniLM warm    :", round(time_warm, 3), "detik")
+
+    # ======================================
+    # 8. SIMPAN HASIL EKSPERIMEN LOKAL
+    # ======================================
+
+    output_dir = Path(__file__).resolve().parent / "results"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    output_file = output_dir / "comparison_three_methods.json"
+
+    report = {
+        "story_text": user_text,
+        "catalog_size": len(playbooks),
+        "baseline": baseline,
+        "text_relevance": text_relevance,
+        "semantic_embedding": semantic,
+        "semantic_warm": semantic_warm,
+        "latency_seconds": {
+            "baseline": time_a,
+            "text_relevance": time_b,
+            "semantic_cold": time_c,
+            "semantic_warm": time_warm,
+        },
+    }
+
+    output_file.write_text(
+        json.dumps(
+            report,
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    print("\nHasil tersimpan di:")
+    print(output_file)
 
     print("\nPENGUJIAN SELESAI")
 

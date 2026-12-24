@@ -1,26 +1,30 @@
+
 from functools import lru_cache
 
 import numpy as np
 from sentence_transformers import SentenceTransformer
 
-MODEL_NAME = (
 
+MODEL_NAME = (
     "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 )
 
 
-# Memuat model satu kali dalam setiap proses Python.
+# Cache model dalam satu proses Python.
 @lru_cache(maxsize=1)
 def get_model():
-    return SentenceTransformer(MODEL_NAME, device="cpu")
+    return SentenceTransformer(
+        MODEL_NAME,
+        device="cpu",
+    )
 
 
-# Menggabungkan teks berdasarkan struktur playbook Supabase.
+# Struktur teks tetap mengikuti hasil eksperimen sebelumnya.
 def build_playbook_text(playbook):
     fields = [
-    ("Kondisi yang cocok", "when_to_use"),
-    ("Ringkasan strategi", "summary"),
-]
+        ("Kondisi yang cocok", "when_to_use"),
+        ("Ringkasan strategi", "summary"),
+    ]
 
     parts = []
 
@@ -33,7 +37,7 @@ def build_playbook_text(playbook):
     return ". ".join(parts)
 
 
-# Mengubah teks menjadi embedding.
+# Konfigurasi embedding tetap sama.
 def encode_texts(texts):
     return get_model().encode(
         texts,
@@ -43,7 +47,16 @@ def encode_texts(texts):
     )
 
 
-# Menghitung semantic similarity untuk seluruh playbook.
+# Cache embedding katalog berdasarkan isi teks.
+# Perubahan teks katalog otomatis menghasilkan cache miss.
+@lru_cache(maxsize=1)
+def get_catalog_embeddings(playbook_texts):
+    embeddings = encode_texts(list(playbook_texts))
+    embeddings.setflags(write=False)
+    return embeddings
+
+
+# Menghasilkan semantic scores sesuai kontrak engine.
 def calculate_semantic_scores(story_text, playbooks):
     if not isinstance(story_text, str) or not story_text.strip():
         return {}
@@ -51,27 +64,39 @@ def calculate_semantic_scores(story_text, playbooks):
     if not playbooks:
         return {}
 
-    playbook_ids = [str(p["id"]) for p in playbooks]
-
-    playbook_texts = [
-        build_playbook_text(p)
-        for p in playbooks
+    playbook_ids = [
+        str(playbook["id"])
+        for playbook in playbooks
     ]
 
-    playbook_embeddings = encode_texts(playbook_texts)
-    user_embedding = encode_texts([story_text.strip()])
+    playbook_texts = tuple(
+        build_playbook_text(playbook)
+        for playbook in playbooks
+    )
+
+    playbook_embeddings = get_catalog_embeddings(
+        playbook_texts
+    )
+
+    user_embedding = encode_texts(
+        [story_text.strip()]
+    )
 
     similarities = np.dot(
         playbook_embeddings,
         user_embedding.T,
     ).flatten()
 
-    # Menyesuaikan rentang skor dengan pipeline existing.
-    similarities = np.clip(similarities, 0.0, 1.0)
+    similarities = np.clip(
+        similarities,
+        0.0,
+        1.0,
+    )
 
     return {
         playbook_id: float(score)
         for playbook_id, score in zip(
-            playbook_ids, similarities
+            playbook_ids,
+            similarities,
         )
     }

@@ -1,7 +1,7 @@
-
 import os
+import secrets
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Header, Depends
 
 from .engines.pipeline import run_recommendation_pipeline
 from .schemas.recommendation import (
@@ -35,11 +35,38 @@ def health_check():
     }
 
 
+def verify_engine_token(
+    x_engine_token: str | None = Header(default=None),
+):
+    expected_token = os.getenv("ENGINE_TOKEN", "").strip()
+
+    require_token = os.getenv("REQUIRE_ENGINE_TOKEN", "false").strip().lower() == "true"
+
+    if not expected_token:
+        if require_token:
+            raise HTTPException(
+                status_code=503,
+                detail="Engine authentication is not configured.",
+            )
+        return
+
+    if not x_engine_token or not secrets.compare_digest(
+        x_engine_token.encode("utf-8"),
+        expected_token.encode("utf-8"),
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid engine token.",
+        )
+
+
 @app.post(
     "/recommendations",
     response_model=RecommendationResponse,
     summary="Generate experiment recommendations",
+    dependencies=[Depends(verify_engine_token)],
 )
+
 def generate_recommendations(
     request: RecommendationRequest,
 ) -> RecommendationResponse:
@@ -52,9 +79,7 @@ def generate_recommendations(
         semantic_scores = request.semantic_scores
 
         semantic_enabled = (
-            os.getenv("ENABLE_SEMANTIC_EMBEDDING", "false")
-            .strip()
-            .lower() == "true"
+            os.getenv("ENABLE_SEMANTIC_EMBEDDING", "false").strip().lower() == "true"
         )
 
         # Hitung semantic scores hanya jika model diaktifkan,
@@ -70,10 +95,7 @@ def generate_recommendations(
             # Sentence Transformer ketika fitur dinonaktifkan.
             from .semantic.embedding import calculate_semantic_scores
 
-            playbooks = [
-                playbook.model_dump()
-                for playbook in request.playbooks
-            ]
+            playbooks = [playbook.model_dump() for playbook in request.playbooks]
 
             semantic_scores = calculate_semantic_scores(
                 request.story_text,
